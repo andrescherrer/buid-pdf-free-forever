@@ -1,0 +1,14 @@
+services:
+  build-pdf-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: build-pdf:latest
+    container_name: build-pdf-web
+    entrypoint: ["python", "/app/web_app.py"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8181
+    ports:
+      - "8181:8181"
+    restart: unless-stopped
