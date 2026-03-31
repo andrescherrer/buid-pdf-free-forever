@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Juntar PDFs</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}" />
+  </head>
+  <body class="min-h-screen bg-slate-100 text-slate-800">
+    <main class="mx-auto w-full max-w-[1800px] px-3 py-4 sm:px-4 md:px-6 md:py-6 2xl:px-8">
+      <section class="mb-4 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 p-5 text-white shadow-lg md:p-6">
+        <h1 class="text-2xl font-bold md:text-3xl">Juntar PDFs localmente</h1>
+        <p class="mt-1 text-sm text-blue-100 md:text-base">
+          Selecione arquivos, reordene e gere um PDF final com nome personalizado.
+        </p>
+      </section>
+
+      <section class="grid grid-cols-1 gap-4 xl:grid-cols-[430px,minmax(0,1fr)] 2xl:grid-cols-[480px,minmax(0,1fr)]">
+        <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm 2xl:p-5">
+          <div class="space-y-2">
+            <label for="outputNameInput" class="text-sm font-semibold text-slate-700">Nome do arquivo final</label>
+            <input
+              id="outputNameInput"
+              type="text"
+              maxlength="110"
+              placeholder="Ex.: material-unificado.pdf"
+              autocomplete="off"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+            />
+            <p class="text-xs text-slate-500">Se nao terminar com `.pdf`, a extensao sera adicionada automaticamente.</p>
+
+          </div>
+
+          <div class="mt-4 flex flex-wrap gap-2">
+            <label
+              for="fileInput"
+              class="cursor-pointer rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+            >Adicionar PDFs</label>
+            <input id="fileInput" type="file" accept="application/pdf,.pdf" multiple class="hidden" />
+            <button id="upBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Subir</button>
+            <button id="downBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Descer</button>
+            <button id="removeBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Remover</button>
+            <button id="clearBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Limpar</button>
+            <button id="mergeBtn" type="button" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-blue-700">Juntar e baixar</button>
+          </div>
+
+          <ul id="list" aria-label="Lista de PDFs" class="mt-3 max-h-[52vh] space-y-2 overflow-auto rounded-xl border border-dashed border-slate-300 bg-slate-50 p-2"></ul>
+          <div id="status" class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">Nenhum arquivo selecionado.</div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm 2xl:p-5">
+          <h3 class="text-lg font-semibold text-slate-800">Previa do PDF selecionado</h3>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button id="prevPageBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Pagina anterior</button>
+            <span id="pageInfo" class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-600">Pagina 1</span>
+            <button id="nextPageBtn" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Proxima pagina</button>
+          </div>
+          <iframe id="preview" class="mt-3 h-[55vh] w-full rounded-xl border border-slate-200 bg-white md:h-[70vh]" title="Previa do PDF"></iframe>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const filesState = [];
+      const fileInput = document.getElementById("fileInput");
+      const list = document.getElementById("list");
+      const preview = document.getElementById("preview");
+      const statusEl = document.getElementById("status");
+      const mergeBtn = document.getElementById("mergeBtn");
+      const upBtn = document.getElementById("upBtn");
+      const downBtn = document.getElementById("downBtn");
+      const removeBtn = document.getElementById("removeBtn");
+      const clearBtn = document.getElementById("clearBtn");
+      const prevPageBtn = document.getElementById("prevPageBtn");
+      const nextPageBtn = document.getElementById("nextPageBtn");
+      const pageInfo = document.getElementById("pageInfo");
+      const outputNameInput = document.getElementById("outputNameInput");
+
+      let selectedId = null;
+      let dragId = null;
+      let currentPage = 1;
+      let currentPreviewUrl = "";
+
+      function uid() {
+        return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      }
+
+      function getCurrentDateIso() {
+        const now = new Date();
+        const yyyy = String(now.getFullYear());
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd}`;
+      }
+
+      function setStatus(text) {
+        statusEl.textContent = text;
+      }
+
+      function render() {
+        list.innerHTML = "";
+        filesState.forEach((entry) => {
+          const li = document.createElement("li");
+          li.className = [
+            "flex cursor-grab items-center gap-2 rounded-lg border px-3 py-2 text-sm transition",
+            entry.id === selectedId
+              ? "border-blue-300 bg-blue-50"
+              : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
+          ].join(" ");
+          li.draggable = true;
+          li.dataset.id = entry.id;
+
+          li.innerHTML = `<span class="select-none font-bold text-slate-500">::</span><span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">${entry.file.name}</span>`;
+
+          li.addEventListener("click", () => selectItem(entry.id));
+          li.addEventListener("dragstart", () => { dragId = entry.id; });
+          li.addEventListener("dragover", (e) => e.preventDefault());
+          li.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const targetId = entry.id;
+            if (!dragId || dragId === targetId) return;
+
+            const from = filesState.findIndex((f) => f.id === dragId);
+            const to = filesState.findIndex((f) => f.id === targetId);
+            if (from < 0 || to < 0) return;
+
+            const [moved] = filesState.splice(from, 1);
+            filesState.splice(to, 0, moved);
+            render();
+          });
+
+          list.appendChild(li);
+        });
+
+        mergeBtn.disabled = filesState.length === 0;
+        mergeBtn.classList.toggle("opacity-50", mergeBtn.disabled);
+        mergeBtn.classList.toggle("cursor-not-allowed", mergeBtn.disabled);
+        removeBtn.disabled = !selectedId;
+        clearBtn.disabled = filesState.length === 0;
+        const selectedIndex = filesState.findIndex((f) => f.id === selectedId);
+        upBtn.disabled = selectedIndex <= 0;
+        downBtn.disabled = selectedIndex < 0 || selectedIndex >= filesState.length - 1;
+        const hasPreview = Boolean(selectedId);
+        prevPageBtn.disabled = !hasPreview || currentPage <= 1;
+        nextPageBtn.disabled = !hasPreview;
+        pageInfo.textContent = `Pagina ${currentPage}`;
+        setStatus(`${filesState.length} arquivo(s) na lista.`);
+      }
+
+      function updatePreviewSource(file) {
+        if (currentPreviewUrl) {
+          URL.revokeObjectURL(currentPreviewUrl);
+        }
+        currentPreviewUrl = URL.createObjectURL(file);
+        preview.src = `${currentPreviewUrl}#page=${currentPage}`;
+      }
+
+      function selectItem(id) {
+        selectedId = id;
+        currentPage = 1;
+        const item = filesState.find((f) => f.id === id);
+        if (item) {
+          updatePreviewSource(item.file);
+        }
+        render();
+      }
+
+      fileInput.addEventListener("change", () => {
+        const incoming = Array.from(fileInput.files || []);
+        let added = 0;
+        for (const file of incoming) {
+          if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+            continue;
+          }
+          const duplicated = filesState.some(
+            (f) => f.file.name === file.name && f.file.size === file.size && f.file.lastModified === file.lastModified
+          );
+          if (duplicated) continue;
+          filesState.push({ id: uid(), file });
+          added++;
+        }
+        fileInput.value = "";
+        if (!selectedId && filesState[0]) {
+          selectedId = filesState[0].id;
+        }
+        render();
+        if (selectedId) {
+          selectItem(selectedId);
+        }
+        setStatus(`${filesState.length} arquivo(s). ${added} novo(s) adicionado(s).`);
+      });
+
+      removeBtn.addEventListener("click", () => {
+        if (!selectedId) return;
+        const idx = filesState.findIndex((f) => f.id === selectedId);
+        if (idx >= 0) filesState.splice(idx, 1);
+        selectedId = filesState[0] ? filesState[0].id : null;
+        if (selectedId) selectItem(selectedId);
+        else preview.src = "";
+        render();
+      });
+
+      function moveSelected(offset) {
+        if (!selectedId) return;
+        const currentIndex = filesState.findIndex((f) => f.id === selectedId);
+        const targetIndex = currentIndex + offset;
+        if (currentIndex < 0 || targetIndex < 0 || targetIndex >= filesState.length) return;
+        const [moved] = filesState.splice(currentIndex, 1);
+        filesState.splice(targetIndex, 0, moved);
+        render();
+      }
+
+      upBtn.addEventListener("click", () => moveSelected(-1));
+      downBtn.addEventListener("click", () => moveSelected(1));
+
+      clearBtn.addEventListener("click", () => {
+        filesState.splice(0, filesState.length);
+        selectedId = null;
+        currentPage = 1;
+        if (currentPreviewUrl) {
+          URL.revokeObjectURL(currentPreviewUrl);
+          currentPreviewUrl = "";
+        }
+        preview.src = "";
+        render();
+        setStatus("Lista limpa.");
+      });
+
+      prevPageBtn.addEventListener("click", () => {
+        if (!selectedId || currentPage <= 1) return;
+        currentPage -= 1;
+        const item = filesState.find((f) => f.id === selectedId);
+        if (!item) return;
+        preview.src = `${currentPreviewUrl}#page=${currentPage}`;
+        render();
+      });
+
+      nextPageBtn.addEventListener("click", () => {
+        if (!selectedId) return;
+        currentPage += 1;
+        const item = filesState.find((f) => f.id === selectedId);
+        if (!item) return;
+        preview.src = `${currentPreviewUrl}#page=${currentPage}`;
+        render();
+      });
+
+      mergeBtn.addEventListener("click", async () => {
+        if (filesState.length === 0) return;
+        mergeBtn.disabled = true;
+        setStatus("Processando...");
+
+        const formData = new FormData();
+        for (const entry of filesState) {
+          formData.append("files", entry.file, entry.file.name);
+        }
+        formData.append("output_name", (outputNameInput.value || "").trim());
+
+        try {
+          const response = await fetch("/merge", { method: "POST", body: formData });
+          if (!response.ok) {
+            const msg = await response.text();
+            throw new Error(msg || "Falha ao juntar PDFs.");
+          }
+          const blob = await response.blob();
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          const requestedName = (outputNameInput.value || "").trim();
+          const defaultName = `unificado-${getCurrentDateIso()}.pdf`;
+          link.download = requestedName
+            ? (requestedName.toLowerCase().endsWith(".pdf") ? requestedName : `${requestedName}.pdf`)
+            : defaultName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setStatus("PDF unificado gerado com sucesso.");
+        } catch (err) {
+          setStatus(`Erro: ${err.message}`);
+        } finally {
+          mergeBtn.disabled = false;
+        }
+      });
+
+      outputNameInput.value = `unificado-${getCurrentDateIso()}.pdf`;
+      render();
+    </script>
+  </body>
+</html>
